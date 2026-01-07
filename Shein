@@ -1,0 +1,128 @@
+import requests
+from bs4 import BeautifulSoup
+from telegram import Bot
+import time
+import json
+import os
+
+# ================= CONFIG =================
+BOT_TOKEN = "8520773004:AAHs_JzrNWlgVhQd2muQIIxMalGpNe3l-Es"
+GROUP_CHAT_ID = -1003523859569
+VOUCHER_CODE = "SVFTZ9IELH3E1U1"
+CHECK_INTERVAL = 300  # 5 minutes
+
+BASE_URL = "https://www.sheinindia.in"
+CATEGORY_URL = "https://www.sheinindia.in/Women-Tops-c-1724.html"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0"
+}
+
+bot = Bot(token=BOT_TOKEN)
+
+# ================= STORAGE =================
+SEEN_FILE = "seen_products.json"
+
+if os.path.exists(SEEN_FILE):
+    with open(SEEN_FILE, "r") as f:
+        seen_products = set(json.load(f))
+else:
+    seen_products = set()
+
+def save_seen():
+    with open(SEEN_FILE, "w") as f:
+        json.dump(list(seen_products), f)
+
+# ================= SCRAPER =================
+def scrape_products():
+    products = []
+    page = 1
+
+    while True:
+        url = f"{CATEGORY_URL}?page={page}"
+        res = requests.get(url, headers=HEADERS, timeout=20)
+
+        if res.status_code != 200:
+            break
+
+        soup = BeautifulSoup(res.text, "lxml")
+        cards = soup.select("section.product-card")
+
+        if not cards:
+            break
+
+        for card in cards:
+            try:
+                link = card.select_one("a")["href"]
+                full_url = BASE_URL + link
+                name = card.select_one("a")["title"]
+
+                products.append({
+                    "name": name,
+                    "url": full_url
+                })
+            except:
+                continue
+
+        page += 1
+        time.sleep(1)
+
+    return products
+
+# ================= VOUCHER CHECK =================
+def voucher_applicable(product_url):
+    """
+    Simulated voucher eligibility logic
+    Real checkout automation is intentionally avoided
+    """
+    try:
+        res = requests.get(product_url, headers=HEADERS, timeout=20)
+        soup = BeautifulSoup(res.text, "lxml")
+
+        price_tag = soup.select_one("span.price")
+        if not price_tag:
+            return False
+
+        price = float(price_tag.text.replace("₹", "").replace(",", "").strip())
+        return price >= 500
+
+    except:
+        return False
+
+# ================= TELEGRAM =================
+def send_to_telegram(product):
+    message = f"""
+🛍️ New Product Detected!
+
+Name: {product['name']}
+Price: Check Link
+URL:
+{product['url']}
+"""
+    bot.send_message(chat_id=GROUP_CHAT_ID, text=message)
+
+# ================= MAIN LOOP =================
+def run_bot():
+    while True:
+        try:
+            print("🔄 Checking products...")
+            products = scrape_products()
+
+            for product in products:
+                if product["url"] in seen_products:
+                    continue
+
+                if voucher_applicable(product["url"]):
+                    send_to_telegram(product)
+
+                seen_products.add(product["url"])
+
+            save_seen()
+            print("✅ Cycle completed")
+
+        except Exception as e:
+            print("❌ Error:", e)
+
+        time.sleep(CHECK_INTERVAL)
+
+if __name__ == "__main__":
+    run_bot()
